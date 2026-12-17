@@ -3,6 +3,14 @@ name = "sb4-game"
 version = "1.0.0"
 edition = "2024"
 
+[lib]
+name = "sb4_game"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "sb4-game"
+path = "src/main.rs"
+
 [dependencies]
 sb4-code = { path = "../code/table" }
 sb4-runtime = { path = "../../crates/runtime" }
@@ -18,3 +26,6 @@ sb4-audio = { path = "../../crates/audio" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"

@@ -16,6 +16,11 @@ common-key.bin
 /game/code
 /game/target
 /game/nand
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
+/android/**/build/
+/android/app/src/main/jniLibs/
 /notes
 *.log
 /launcher/icon.ico

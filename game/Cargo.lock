@@ -2434,6 +2434,7 @@ dependencies = [
 name = "sb4-game"
 version = "1.0.0"
 dependencies = [
+ "jni 0.21.1",
  "libc",
  "sb4-audio",
  "sb4-code",
