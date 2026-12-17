@@ -3574,6 +3574,36 @@ impl Renderer {
         self.recreate = true;
     }
 
+    /// Releases the window surface and swapchain while keeping the GPU device and its
+    /// resources (Android: the activity's surface went away). Frames drawn meanwhile are not
+    /// shown.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn release_surface(&mut self) -> Result<()> {
+        self.recreate = false;
+        if let Some(framegen) = &mut self.framegen {
+            framegen.release(&self.gpu, self.swapchain.as_ref());
+        }
+        self.gpu.wait_idle().map_err(vk_err("wait for GPU"))?;
+        if let Some(old) = self.swapchain.take() {
+            self.gpu.destroy_swapchain(old);
+        }
+        self.gpu.drop_surface();
+        self.window = (0, 0);
+        self.surface_lost = false;
+        Ok(())
+    }
+
+    /// Attaches a new window surface after [`Renderer::release_surface`] or a lost surface,
+    /// and makes the swapchain for `width` x `height`.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn attach_surface(&mut self, window: crate::gpu::NativeWindow, width: u32, height: u32) -> Result<()> {
+        self.gpu.set_window(window);
+        self.window = (width, height);
+        self.surface_lost = true;
+        self.recreate = true;
+        self.recreate_swapchain_now()
+    }
+
     /// HDR was turned on or off for the window's screen, or the window is on another: what the
     /// picture is sent as is picked anew (an HDR picture on a screen without HDR is shown as an
     /// SDR one, up to white, and in HDR again once the screen has it).

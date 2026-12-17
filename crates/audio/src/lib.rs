@@ -20,6 +20,8 @@
 #[macro_use(eprintln)]
 extern crate sb4_runtime;
 
+#[cfg(target_os = "android")]
+mod aaudio;
 mod compress;
 #[cfg(target_os = "macos")]
 mod coreaudio;
@@ -28,7 +30,7 @@ pub mod oneshot;
 pub mod output;
 mod resample;
 mod speaker;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 mod sdl;
 #[cfg(windows)]
 mod wasapi;

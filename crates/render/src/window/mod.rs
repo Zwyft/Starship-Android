@@ -51,9 +51,13 @@ use win32 as platform;
 mod mac;
 #[cfg(target_os = "macos")]
 use mac as platform;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "android")]
+pub(crate) mod android;
+#[cfg(target_os = "android")]
+use android as platform;
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 mod sdl;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 use sdl as platform;
 
 pub use platform::{Display, create};
@@ -874,6 +878,7 @@ impl Drop for Menu {
 
 /// What [`App::vr_frame`] did.
 #[cfg(not(target_os = "macos"))]
+#[cfg_attr(target_os = "android", allow(dead_code))]
 enum VrStep {
     /// Drew a frame for the headset (the runtime set the pace).
     Drew,
@@ -1234,6 +1239,8 @@ fn shutdown(code: i32) -> ! {
         if let Some(host) = HOST.get() {
             host.before_exit();
         }
+        #[cfg(target_os = "android")]
+        platform::end_now(code);
         std::process::exit(code);
     }
     sb4_perf::closing("the window is closing");
@@ -1284,6 +1291,8 @@ fn shutdown(code: i32) -> ! {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = fast;
+    #[cfg(target_os = "android")]
+    platform::end_now(code);
     std::process::exit(code);
 }
 
@@ -1775,6 +1784,7 @@ impl App {
     /// the frame will be seen (onto the screen, and the window), the room for each eye, and
     /// hands them to the headset with the screen in its place.
     #[cfg(not(target_os = "macos"))]
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     fn vr_frame(&mut self) -> VrStep {
         let Some(mut vr) = self.vr.take() else { return VrStep::Idle };
         let step = self.vr_step(&mut vr);
@@ -1783,6 +1793,7 @@ impl App {
     }
 
     #[cfg(not(target_os = "macos"))]
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     fn vr_step(&mut self, vr: &mut Vr) -> Result<VrStep, String> {
         let status = vr.session.poll()?;
         // In the headset's own menu, or with the headset off, the game is in the background.
@@ -2092,6 +2103,7 @@ fn settle_now() -> Option<()> {
 
 /// A key went down or up. `repeat` is a press the function keys do not act on: the key held
 /// down and repeating, or pressed with Alt held (a system key, on Windows).
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn key_event(key: sb4_settings::Key, down: bool, repeat: bool) {
     sb4_input::key(key, down);
     // F2 opens and closes the settings menu (not when it repeats).
@@ -2111,6 +2123,7 @@ fn key_event(key: sb4_settings::Key, down: bool, repeat: bool) {
 /// A mouse button went down or up with the cursor at `at`, in pixels of the client area, which
 /// is `client` pixels across and high. Returns whether any button is still held, for the back end
 /// to keep receiving the mouse (the release may happen outside the window) while one is.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn mouse_button(button: sb4_settings::MouseButton, down: bool, at: (i32, i32), client: (u32, u32)) -> bool {
     use sb4_settings::MouseButton;
     sb4_input::mouse_button(button, down);
@@ -2133,6 +2146,7 @@ fn mouse_button(button: sb4_settings::MouseButton, down: bool, at: (i32, i32), c
 }
 
 /// The cursor moved to `at`, in pixels of the client area, which is `client` pixels across and high.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn mouse_move(at: (i32, i32), client: (u32, u32)) {
     let p = picture_point(client, at.0, at.1);
     CURSOR.with(|c| c.set(Some(p)));
@@ -2141,6 +2155,7 @@ fn mouse_move(at: (i32, i32), client: (u32, u32)) {
 }
 
 /// The cursor left the client area.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn mouse_leave() {
     CURSOR.with(|c| c.set(None));
     sb4_input::cursor(None);
@@ -2148,6 +2163,7 @@ fn mouse_leave() {
 }
 
 /// The wheel turned `notches` notches, up (turned away from the player) being positive.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn wheel(notches: f32) {
     menu_pointer(Pointer::Wheel(-notches));
 }
@@ -2165,6 +2181,7 @@ fn focus(focused: bool) {
 
 /// Whether the system's cursor is to be hidden where it is: the game draws its own pointer over the
 /// picture (but not over the settings menu).
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn cursor_hidden() -> bool {
     sb4_input::mouse_points() && !MENU_SHOWN.with(|m| m.get()) && CURSOR.with(|c| c.get()).is_some_and(inside)
 }

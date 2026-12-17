@@ -6,3 +6,7 @@ rustflags = ["-C", "target-cpu=x86-64-v3"]
 
 [target.aarch64-apple-darwin]
 rustflags = ["-C", "target-cpu=apple-m1"]
+
+# Android: 16 KB page alignment for newer devices, and the ARMv8-A baseline.
+[target.aarch64-linux-android]
+rustflags = ["-C", "target-cpu=generic", "-C", "link-arg=-Wl,-z,max-page-size=16384"]

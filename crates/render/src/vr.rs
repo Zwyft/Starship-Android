@@ -2,6 +2,8 @@
 //! while the game runs (the launcher's VR page and the game's settings menu can change them,
 //! and recentre the view).
 
+#![cfg_attr(target_os = "android", allow(dead_code))]
+
 use crate::renderer::Renderer;
 use crate::room::Room;
 use sb4_settings::{EyeResolution, VrSettings};

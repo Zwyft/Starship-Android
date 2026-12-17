@@ -134,12 +134,25 @@ impl From<std::io::Error> for SettingsError {
 /// The folder dumped textures go to (see [`Settings::texture_dump_dir`]).
 pub const TEXTURE_DUMP_DIR_NAME: &str = "texture-dump";
 
+/// The folder set by the program around the engine on Android, where there is no home folder.
+static DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Sets the folder of the settings and of what goes beside them (the saves, the crash reports,
+/// the texture dump). For programs that keep their files in an app-specific folder (Android);
+/// call it before loading or saving settings.
+pub fn set_data_dir(dir: PathBuf) {
+    let _ = DATA_DIR.set(dir);
+}
+
 impl Settings {
     /// The folder of the settings, and of what goes beside them (the crash reports, the saves'
     /// backups, the texture dump): `%APPDATA%\sb4-recomp` on Windows,
     /// `~/Library/Application Support/sb4-recomp` on macOS, and elsewhere
     /// `$XDG_CONFIG_HOME/sb4-recomp` or `~/.config/sb4-recomp`.
     pub fn default_dir() -> PathBuf {
+        if let Some(dir) = DATA_DIR.get() {
+            return dir.clone();
+        }
         #[cfg(target_os = "macos")]
         let base = std::env::var_os("HOME")
             .filter(|v| !v.is_empty())

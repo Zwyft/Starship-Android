@@ -36,6 +36,8 @@ mod vr;
 mod watch;
 pub use watch::drawing_now;
 mod window;
+#[cfg(target_os = "android")]
+pub mod android;
 
 pub use renderer::{Dump, PathTracing, Settings};
 use sb4_gx::FrameSink;

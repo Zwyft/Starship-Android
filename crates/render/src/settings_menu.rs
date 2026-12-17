@@ -226,6 +226,7 @@ pub enum Pointer {
     Moved([f32; 2]),
     Button { at: [f32; 2], button: egui::PointerButton, down: bool },
     /// Lines turned on the wheel, down positive.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     Wheel(f32),
     Gone,
     /// The window lost the mouse (another window came to the front): every button is let go.

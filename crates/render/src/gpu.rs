@@ -675,11 +675,14 @@ pub(crate) enum NativeWindow {
     #[cfg(target_os = "macos")]
     Metal { layer: *mut c_void },
     /// An X11 window on an Xlib connection (`Display*`).
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     Xlib { display: usize, window: u64 },
     /// A Wayland surface (`wl_surface*`) on its connection (`wl_display*`).
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     Wayland { display: usize, surface: usize },
+    /// An Android `ANativeWindow*` from the surface the activity shows.
+    #[cfg(target_os = "android")]
+    Android { window: usize },
 }
 
 // The layer is only handed to Vulkan, which may make a surface from it on any thread. The window
@@ -695,10 +698,12 @@ impl NativeWindow {
             NativeWindow::Win32 { .. } => ash::khr::win32_surface::NAME,
             #[cfg(target_os = "macos")]
             NativeWindow::Metal { .. } => ash::ext::metal_surface::NAME,
-            #[cfg(not(any(windows, target_os = "macos")))]
+            #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
             NativeWindow::Xlib { .. } => ash::khr::xlib_surface::NAME,
-            #[cfg(not(any(windows, target_os = "macos")))]
+            #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
             NativeWindow::Wayland { .. } => ash::khr::wayland_surface::NAME,
+            #[cfg(target_os = "android")]
+            NativeWindow::Android { .. } => ash::khr::android_surface::NAME,
         }
     }
 
@@ -715,15 +720,20 @@ impl NativeWindow {
                 let info = vk::MetalSurfaceCreateInfoEXT::default().layer(layer.cast_const());
                 unsafe { ash::ext::metal_surface::Instance::new(entry, instance).create_metal_surface(&info, None) }
             }
-            #[cfg(not(any(windows, target_os = "macos")))]
+            #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
             NativeWindow::Xlib { display, window } => {
                 let info = vk::XlibSurfaceCreateInfoKHR::default().dpy(display as *mut vk::Display).window(window as vk::Window);
                 unsafe { ash::khr::xlib_surface::Instance::new(entry, instance).create_xlib_surface(&info, None) }
             }
-            #[cfg(not(any(windows, target_os = "macos")))]
+            #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
             NativeWindow::Wayland { display, surface } => {
                 let info = vk::WaylandSurfaceCreateInfoKHR::default().display(display as *mut vk::wl_display).surface(surface as *mut vk::wl_surface);
                 unsafe { ash::khr::wayland_surface::Instance::new(entry, instance).create_wayland_surface(&info, None) }
+            }
+            #[cfg(target_os = "android")]
+            NativeWindow::Android { window } => {
+                let info = vk::AndroidSurfaceCreateInfoKHR::default().window(window as *mut vk::ANativeWindow);
+                unsafe { ash::khr::android_surface::Instance::new(entry, instance).create_android_surface(&info, None) }
             }
         };
         made.map_err(vk_err("create window surface"))
@@ -910,7 +920,13 @@ fn load_vulkan() -> Result<Loader> {
             .map(|entry| Loader { entry, driver: None })
             .map_err(|e| format!("the Vulkan loader (libvulkan.1.dylib) is not available: {e}; install it with: brew install vulkan-loader molten-vk"))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "android")]
+    {
+        unsafe { ash::Entry::load_from("libvulkan.so") }
+            .map(|entry| Loader { entry })
+            .map_err(|e| format!("the Vulkan loader (libvulkan.so) is not available: {e}"))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "android")))]
     {
         let loader = if cfg!(windows) { "vulkan-1.dll" } else { "libvulkan.so.1" };
         unsafe { ash::Entry::load() }.map(|entry| Loader { entry }).map_err(|e| format!("the Vulkan loader ({loader}) is not available: {e}"))
@@ -1284,11 +1300,11 @@ impl Gpu {
             extensions.push(ash::khr::get_surface_capabilities2::NAME.as_ptr());
         }
         // With it the surface lists its HDR formats too (HDR10, scRGB).
-        if instance_exts.iter().any(|e| unsafe { CStr::from_ptr(e.extension_name.as_ptr()) } == ash::ext::swapchain_colorspace::NAME) {
+        if cfg!(not(target_os = "android")) && instance_exts.iter().any(|e| unsafe { CStr::from_ptr(e.extension_name.as_ptr()) } == ash::ext::swapchain_colorspace::NAME) {
             extensions.push(ash::ext::swapchain_colorspace::NAME.as_ptr());
         }
         // What the kit needs of the instance; without it, the kit is not used.
-        let mut kit = kit.filter(|_| host.is_none());
+        let mut kit = kit.filter(|_| host.is_none() && cfg!(not(target_os = "android")));
         if let Some(needs) = kit {
             match needs.instance() {
                 Ok((names, api)) if api <= vk::API_VERSION_1_3 => match lacking(&names, &instance_exts)[..] {
@@ -1322,7 +1338,7 @@ impl Gpu {
             eprintln!("[render] the Khronos validation layer is not installed: going on without it");
             validation = false;
         }
-        let layers: Vec<*const i8> = if validation { vec![validation_layer.as_ptr()] } else { vec![] };
+        let layers: Vec<*const c_char> = if validation { vec![validation_layer.as_ptr()] } else { vec![] };
         // MoltenVK compiles its shaders for Metal with fast math, which the shaders' exact
         // rounding (NoContraction) cannot have: it is turned off, unless the player has set it.
         let fast_math_off: vk::Bool32 = vk::FALSE;
@@ -1436,6 +1452,16 @@ impl Gpu {
                 return Err(format!("{device_name} lacks the Vulkan extension {}", name.to_string_lossy()));
             }
         }
+        // The renderer pushes up to 21 descriptors in one call (see `Renderer::render_pass`).
+        let mut push_props = vk::PhysicalDevicePushDescriptorPropertiesKHR::default();
+        let mut props2 = vk::PhysicalDeviceProperties2::default().push_next(&mut push_props);
+        unsafe { instance.get_physical_device_properties2(physical, &mut props2) };
+        if push_props.max_push_descriptors < 21 {
+            return Err(format!(
+                "{device_name} supports only {} pushed descriptors; 21 are needed",
+                push_props.max_push_descriptors
+            ));
+        }
 
         // Present ids and waiting for them, to tie the frame rate to the screen with vsync on
         // where FIFO presentation alone does not (some drivers' windowed presentation).
@@ -1445,14 +1471,14 @@ impl Gpu {
             let mut query = vk::PhysicalDeviceFeatures2::default().push_next(&mut id_features).push_next(&mut wait_features);
             unsafe { instance.get_physical_device_features2(physical, &mut query) };
         }
-        let present_wait = id_features.present_id == vk::TRUE && wait_features.present_wait == vk::TRUE;
+        let present_wait = cfg!(not(target_os = "android")) && id_features.present_id == vk::TRUE && wait_features.present_wait == vk::TRUE;
         let memory_budget = has(ash::ext::memory_budget::NAME);
-        let exclusive_control = caps2 && has(ash::ext::full_screen_exclusive::NAME);
-        let hdr_metadata = has(ash::ext::hdr_metadata::NAME);
+        let exclusive_control = cfg!(not(target_os = "android")) && caps2 && has(ash::ext::full_screen_exclusive::NAME);
+        let hdr_metadata = cfg!(not(target_os = "android")) && has(ash::ext::hdr_metadata::NAME);
         // Reflex signals the frame's start through a timeline semaphore (core in Vulkan 1.2).
         let mut timeline = vk::PhysicalDeviceVulkan12Features::default();
         unsafe { instance.get_physical_device_features2(physical, &mut vk::PhysicalDeviceFeatures2::default().push_next(&mut timeline)) };
-        let low_latency = has(ash::nv::low_latency2::NAME) && present_wait && timeline.timeline_semaphore == vk::TRUE;
+        let low_latency = cfg!(not(target_os = "android")) && has(ash::nv::low_latency2::NAME) && present_wait && timeline.timeline_semaphore == vk::TRUE;
         // A kit's own queues (Streamline's, for DLSS frame generation); a kit that does the
         // frame's Reflex work itself (also Streamline, then) has it in place of the game's.
         let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
@@ -1467,7 +1493,7 @@ impl Gpu {
         let mut rt_query = vk::PhysicalDeviceRayQueryFeaturesKHR::default();
         let mut rt12 = vk::PhysicalDeviceVulkan12Features::default();
         let rt_extensions = [ash::khr::acceleration_structure::NAME, ash::khr::ray_query::NAME, ash::khr::deferred_host_operations::NAME];
-        let rt_wanted = !std::env::var("SB4_RAY_TRACING").is_ok_and(|v| v.eq_ignore_ascii_case("off"));
+        let rt_wanted = cfg!(not(target_os = "android")) && !std::env::var("SB4_RAY_TRACING").is_ok_and(|v| v.eq_ignore_ascii_case("off"));
         if rt_wanted && rt_extensions.iter().all(|&n| has(n)) {
             let mut query = vk::PhysicalDeviceFeatures2::default().push_next(&mut rt_accel).push_next(&mut rt_query).push_next(&mut rt12);
             unsafe { instance.get_physical_device_features2(physical, &mut query) };
@@ -1506,7 +1532,7 @@ impl Gpu {
         let mut features13 = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true).synchronization2(true);
         // The game's queue, FSR frame generation's two where asked for and the card has them, and
         // the kit's.
-        let fg_picked = if fg_queues && host.is_none() {
+        let fg_picked = if fg_queues && host.is_none() && cfg!(not(target_os = "android")) {
             let presents = |f: u32| unsafe { surface_fn.get_physical_device_surface_support(physical, f, surface) }.unwrap_or(false);
             let picked = frame_generation_queues(&families, queue_family, presents);
             if picked.is_none() {
@@ -1528,7 +1554,7 @@ impl Gpu {
         let mut device_exts = vec![ash::khr::swapchain::NAME.as_ptr(), ash::khr::push_descriptor::NAME.as_ptr()];
         // A device that is not a full Vulkan one (MoltenVK) must be told it is used as a subset,
         // and given the parts of the subset it has (a sampler's LOD bias among them).
-        let portability = has(ash::khr::portability_subset::NAME);
+        let portability = cfg!(not(target_os = "android")) && has(ash::khr::portability_subset::NAME);
         let mut subset = vk::PhysicalDevicePortabilitySubsetFeaturesKHR::default();
         if portability {
             device_exts.push(ash::khr::portability_subset::NAME.as_ptr());
@@ -1772,7 +1798,9 @@ impl Gpu {
     /// Makes the window's surface again after it was lost (the monitor went away, a driver came
     /// anew). Call with the GPU idle and the swapchain on it destroyed.
     pub fn remake_surface(&mut self) -> Result<()> {
-        self.destroy_surface(self.surface);
+        if self.surface != vk::SurfaceKHR::null() {
+            self.destroy_surface(self.surface);
+        }
         self.surface = vk::SurfaceKHR::null();
         let entry = self.kit_surface.as_ref().filter(|_| self.kit_runs()).map_or(&self._entry, |(entry, _)| entry);
         self.surface = self.window.make_surface(entry, &self.instance)?;
@@ -1780,6 +1808,22 @@ impl Gpu {
             Ok(true) => Ok(()),
             Ok(false) => Err("the GPU can no longer draw to this window".into()),
             Err(e) => Err(vk_err("read surface support")(e).into()),
+        }
+    }
+
+    /// Sets the window a new surface is made from (Android: the activity's new surface).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn set_window(&mut self, window: NativeWindow) {
+        self.window = window;
+    }
+
+    /// Releases the window surface without making another (Android: the activity's surface
+    /// went away). The GPU device and its resources stay.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn drop_surface(&mut self) {
+        if self.surface != vk::SurfaceKHR::null() {
+            self.destroy_surface(self.surface);
+            self.surface = vk::SurfaceKHR::null();
         }
     }
 
@@ -1945,6 +1989,15 @@ impl Gpu {
         let readable = caps.supported_usage_flags.contains(vk::ImageUsageFlags::TRANSFER_SRC);
         let read = if readable { vk::ImageUsageFlags::TRANSFER_SRC } else { vk::ImageUsageFlags::empty() };
         let count = swapchain_image_count(caps.min_image_count, caps.max_image_count, just_in_time);
+        let composite_alpha = if caps.supported_composite_alpha.contains(vk::CompositeAlphaFlagsKHR::OPAQUE) {
+            vk::CompositeAlphaFlagsKHR::OPAQUE
+        } else if caps.supported_composite_alpha.contains(vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED) {
+            vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED
+        } else if caps.supported_composite_alpha.contains(vk::CompositeAlphaFlagsKHR::POST_MULTIPLIED) {
+            vk::CompositeAlphaFlagsKHR::POST_MULTIPLIED
+        } else {
+            vk::CompositeAlphaFlagsKHR::INHERIT
+        };
         // Covering the whole monitor, the window stays one the desktop composes: a driver taking
         // the screen for itself (exclusive fullscreen) blacks it out for a moment and stalls each
         // time the game goes to the background and back. A framed window is left to the driver:
@@ -1960,7 +2013,7 @@ impl Gpu {
             .image_usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::COLOR_ATTACHMENT | read)
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
             .pre_transform(caps.current_transform)
-            .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
+            .composite_alpha(composite_alpha)
             .present_mode(mode)
             .clipped(true)
             .old_swapchain(old_handle);
@@ -2337,7 +2390,9 @@ impl Drop for Gpu {
         unsafe {
             let _ = self.device.device_wait_idle();
             self.device.destroy_device(None);
-            self.destroy_surface(self.surface);
+            if self.surface != vk::SurfaceKHR::null() {
+                self.destroy_surface(self.surface);
+            }
             self.instance.destroy_instance(None);
         }
     }

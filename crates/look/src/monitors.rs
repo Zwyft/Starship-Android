@@ -478,13 +478,13 @@ mod platform {
 /// Linux: reads the monitors through SDL, for [`enumerate`] to give from now on (from any
 /// thread). Only on the main thread, with SDL's video started (`sb4_sdl::init`): the game's
 /// window reads them as it opens and as they change, the launcher as it starts.
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 pub fn read_through_sdl() -> Result<(), String> {
     platform::read()
 }
 
 /// Linux: SDL's id, for this run, of the monitor whose device name is `device`.
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 pub fn sdl_display(device: &str) -> Option<u32> {
     platform::sdl_display(device)
 }
@@ -493,7 +493,7 @@ pub fn sdl_display(device: &str) -> Option<u32> {
 /// known by its name (the monitor's own where the system says it, else its connector's), made
 /// different from the others' (a second of the same is "… (2)"); SDL keeps no id for a monitor
 /// from one run to the next, so the settings find it again by that name.
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 mod platform {
     use super::{Mode, Monitor};
     use std::sync::Mutex;
@@ -538,6 +538,25 @@ mod platform {
         }
         *KNOWN.lock().unwrap_or_else(|e| e.into_inner()) = known;
         Ok(())
+    }
+}
+
+/// Android: one screen, the device's own. The window fills it, so there are no modes to choose
+/// from; the size is a placeholder that the window backend replaces with the surface's.
+#[cfg(target_os = "android")]
+mod platform {
+    use super::{Mode, Monitor};
+
+    pub fn enumerate() -> Vec<Monitor> {
+        let mode = Mode { width: 1920, height: 1080, refresh: 60 };
+        vec![Monitor {
+            device: "Android display".into(),
+            id: String::new(),
+            label: "Device screen".into(),
+            primary: true,
+            current: mode,
+            modes: vec![mode],
+        }]
     }
 }
 

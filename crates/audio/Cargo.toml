@@ -11,6 +11,6 @@ sb4-runtime = { path = "../runtime" }
 [target.'cfg(target_os = "macos")'.dependencies]
 cpal = { version = "0.15", default-features = false }
 
-[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+[target.'cfg(not(any(windows, target_os = "macos", target_os = "android")))'.dependencies]
 # Linux: sound output through the system's SDL 3.
 sb4-sdl = { path = "../sdl" }

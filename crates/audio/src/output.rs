@@ -301,6 +301,7 @@ impl Feeder {
 
     /// Fills `out` and `rear` for a device with rear speakers: the game's front channels and,
     /// beside them, its back ones; the sounds played over it go to the front.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn fill_with_rear(&mut self, queue: &mut Queue, out: &mut [Frame], rear: &mut [Frame]) {
         let mut game = std::mem::take(&mut self.game);
         game.resize(out.len(), [0.0; 4]);
@@ -585,7 +586,10 @@ use crate::wasapi as backend;
 #[cfg(target_os = "macos")]
 use crate::coreaudio as backend;
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "android")]
+use crate::aaudio as backend;
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 use crate::sdl as backend;
 
 #[cfg(test)]

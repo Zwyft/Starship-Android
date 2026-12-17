@@ -10,8 +10,10 @@ pub mod motion;
 #[cfg(all(any(windows, target_os = "macos"), not(test)))]
 mod other;
 pub mod scancode;
+#[cfg(not(target_os = "android"))]
 mod sdl;
 pub mod tilt;
+pub mod touch;
 #[cfg(all(windows, not(test)))]
 mod xinput;
 
@@ -631,22 +633,27 @@ impl Host {
     /// motion gathered since the last such read; any other read (a menu's, the window's
     /// controls, polled far more often) sees the buttons and sticks only and leaves the motion
     /// for the game, so a shake or a turn between two of the game's reads is not used up.
+    #[cfg_attr(target_os = "android", allow(unused_variables))]
     fn read_pads(&mut self, take: bool) -> Vec<Connected> {
         #[cfg(not(test))]
         {
             let pads = self.pads.get_or_insert_with(Pads::new);
-            let failed = match &pads.others {
+            let failed: Option<String> = match &pads.others {
+                #[cfg(not(target_os = "android"))]
                 Others::Sdl(sdl) => sdl.failed(),
                 _ => None,
             };
             if let Some(why) = failed {
                 pads.others = Others::without_sdl(&why);
             }
+            #[cfg_attr(target_os = "android", allow(unused_mut))]
             let mut out = Vec::new();
             #[cfg(windows)]
             pads.xinput.read(&mut out);
             match &mut pads.others {
+                #[cfg(not(target_os = "android"))]
                 Others::Sdl(sdl) if take => sdl.read(&mut out),
+                #[cfg(not(target_os = "android"))]
                 Others::Sdl(sdl) => sdl.peek(&mut out),
                 #[cfg(any(windows, target_os = "macos"))]
                 Others::Gilrs(gilrs) => gilrs.read(!out.is_empty(), &mut out),
@@ -786,6 +793,7 @@ impl Host {
             self.tapped_shake = false;
             self.desk.clear_taps();
             self.feel.forget();
+            touch::release();
             return Remote::default();
         }
         if !self.focused || self.scripted_only {
@@ -813,6 +821,21 @@ impl Host {
             self.desk.clear_taps();
         }
         remote.pointer = self.point(pad.as_ref(), felt, dt);
+        if touch::enabled() {
+            let touch = touch::snapshot();
+            remote.buttons |= touch.buttons;
+            if touch.stick[0] * touch.stick[0] + touch.stick[1] * touch.stick[1]
+                > remote.stick[0] * remote.stick[0] + remote.stick[1] * remote.stick[1]
+            {
+                remote.stick = touch.stick;
+            }
+            if let Some(p) = touch.pointer {
+                remote.pointer = Some(p);
+            }
+            if touch::take_spin() {
+                remote.shake = true;
+            }
+        }
         remote.lean = felt.up.filter(|_| self.settings.motion_tilt).map(motion::lean);
         vr.map_or(remote, |vr| join(remote, vr))
     }
@@ -970,16 +993,19 @@ impl Host {
     /// How hard the gamepads shake now, 0 (not at all) to 1: at the strength of the settings
     /// while the game runs the remote's motor, unless the settings switch it off, a menu of the
     /// PC port's is open or the window is behind another.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     fn rumble_level(&self) -> f32 {
         self.level_for(self.rumbling)
     }
 
     /// How hard the second player's gamepad shakes: as [`Host::rumble_level`], while the game
     /// runs the second remote's motor.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     fn second_rumble_level(&self) -> f32 {
         self.level_for(self.rumbling_second)
     }
 
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     fn level_for(&self, rumbling: bool) -> f32 {
         if rumbling && self.settings.rumble && self.focused && !self.menu_open { self.settings.rumble_strength } else { 0.0 }
     }
@@ -987,7 +1013,7 @@ impl Host {
     /// Brings the gamepads' motors to [`Host::rumble_level`], and the second player's gamepad's
     /// to [`Host::second_rumble_level`].
     fn update_rumble(&mut self) {
-        #[cfg(not(test))]
+        #[cfg(all(not(test), not(target_os = "android")))]
         {
             let level = self.rumble_level();
             let second_level = self.second_rumble_level();
@@ -1045,7 +1071,8 @@ impl Host {
     /// (Scripted taps stay: a scripted run never holds.)
     fn hold_changed(&mut self) {
         self.desk.clear_taps();
-        #[cfg(not(test))]
+        touch::release();
+        #[cfg(all(not(test), not(target_os = "android")))]
         if let Some(Pads { others: Others::Sdl(sdl), .. }) = self.pads.as_ref() {
             sdl.forget_motion();
         }
@@ -1114,6 +1141,7 @@ struct Pads {
 
 #[cfg(not(test))]
 enum Others {
+    #[cfg(not(target_os = "android"))]
     Sdl(sdl::Sdl),
     #[cfg(any(windows, target_os = "macos"))]
     Gilrs(Box<other::Others>),
@@ -1143,6 +1171,9 @@ impl Others {
 #[cfg(not(test))]
 impl Pads {
     fn new() -> Pads {
+        #[cfg(target_os = "android")]
+        let others = Others::None;
+        #[cfg(not(target_os = "android"))]
         let others = match sdl::Sdl::new() {
             Ok(sdl) => Others::Sdl(sdl),
             Err(why) => Others::without_sdl(&why),
@@ -1214,6 +1245,9 @@ pub fn cursor(position: Option<[f32; 2]>) {
 
 /// The window gained or lost the keyboard focus. Losing it releases every key and button.
 pub fn focus(focused: bool) {
+    if !focused {
+        touch::release();
+    }
     with_host(|h| {
         h.focused = focused;
         if !focused {
@@ -1280,7 +1314,7 @@ pub fn stop_rumble() {
     with_host(|h| {
         (h.rumbling, h.rumbling_second) = (false, false);
         h.update_rumble();
-        #[cfg(not(test))]
+        #[cfg(all(not(test), not(target_os = "android")))]
         if let Some(Pads { others: Others::Sdl(sdl), .. }) = h.pads.as_ref() {
             sdl.wait_for_orders();
         }
@@ -1293,7 +1327,7 @@ pub fn stop_rumble_now() {
     if let Some(h) = host.as_mut() {
         (h.rumbling, h.rumbling_second) = (false, false);
         h.update_rumble();
-        #[cfg(not(test))]
+        #[cfg(all(not(test), not(target_os = "android")))]
         if let Some(Pads { others: Others::Sdl(sdl), .. }) = h.pads.as_ref() {
             sdl.wait_for_orders();
         }
@@ -1433,6 +1467,9 @@ pub fn settings() -> InputSettings {
 /// Opens or closes the game's ears: while a menu of the PC port's is open the game reads nothing
 /// held, so working the menu never moves Mario.
 pub fn menu_open(open: bool) {
+    if open {
+        touch::release();
+    }
     with_host(|h| {
         h.menu_open = open;
         h.update_rumble();

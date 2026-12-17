@@ -47,7 +47,7 @@ pub fn name_render_thread() {
     unsafe {
         libc::pthread_setname_np(c"render".as_ptr());
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     if let Some(id) = linux::this_thread() {
         linux::RENDER_THREAD.store(id, std::sync::atomic::Ordering::Relaxed);
     }
@@ -60,7 +60,7 @@ pub fn start_sampler() {
     windows::start();
     #[cfg(target_os = "macos")]
     mac::start();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     linux::start();
 }
 
@@ -339,7 +339,7 @@ mod mac {
 /// `/proc/self/fdinfo`, as `amdgpu`, `i915` and other kernel drivers count it), the busiest
 /// engine's. NVIDIA's own driver says nothing there, and Intel's `xe` counts cycles instead,
 /// which are not read.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod linux {
     use super::{LATEST, Snapshot};
     use std::collections::HashMap;
